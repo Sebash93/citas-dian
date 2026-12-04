@@ -155,6 +155,45 @@ class SafetyStopTest(unittest.TestCase):
         self.assertTrue(is_unresponsive(PageUnresponsive("x")))
         self.assertFalse(is_unresponsive(ValueError("x")))
 
+    def test_retry_reuses_the_loaded_page_and_falls_back_to_a_reload(self):
+        class Loc:
+            def __init__(self, page, name):
+                self.page, self.name = page, name
+
+            def wait_for(self, timeout=0):
+                if self.page.broken:
+                    raise TimeoutError("not there")
+
+            def click(self, timeout=0):
+                self.page.clicks.append(self.name)
+                if self.page.broken:
+                    raise TimeoutError("not there")
+
+        class Page:
+            broken = False
+
+            def __init__(self):
+                self.loads, self.clicks = 0, []
+
+            def goto(self, url, **kw):
+                self.loads += 1
+
+        page = Page()
+        w = Wizard(page=page, settings=Settings(), log=lambda m: None)
+        w.ctrl = lambda nombre, pantalla=None: Loc(page, nombre)
+        w._open_home()
+        self.assertEqual(page.loads, 1)  # first pass loads the page
+        w._dismiss_error()  # DIAN's Aceptar returns to the start screen
+        self.assertTrue(w.at_home)
+        w._open_home()
+        self.assertEqual(page.loads, 1)  # ...so the retry does not reload
+        self.assertFalse(w.at_home)
+        w._open_home()
+        self.assertEqual(page.loads, 2)  # anything else reloads
+        page.broken = True
+        w._dismiss_error()  # Aceptar missing: next pass must reload
+        self.assertFalse(w.at_home)
+
     def test_slow_page_is_retried_not_failed(self):
         class TimeoutError(Exception):
             pass

@@ -81,6 +81,7 @@ class Wizard:
         self.service_hint = service_hint
         self.chosen = {}
         self.unresponsive = False
+        self.at_home = False  # the wizard's start screen is showing, page already loaded
 
     # --- helpers -----------------------------------------------------------
 
@@ -124,11 +125,32 @@ class Wizard:
 
     # --- PasoUno: persona, atencion, categoria, tramite ----------------------
 
+    def _open_home(self):
+        """Show the start screen. After a "nothing offered" answer DIAN's own Aceptar button
+        returns there without reloading the page (the load plus the ~500 KB configuration was
+        ~80 s of a ~215 s pass on 2026-12-04); any other state gets a full reload."""
+        if self.at_home:
+            self.at_home = False
+            try:
+                self.ctrl("btnSolicitarCita").wait_for(timeout=15000)
+                return
+            except Exception:  # noqa: BLE001 - fall back to a clean load
+                pass
+        self.page.goto(self.settings.booking_url, wait_until="domcontentloaded",
+                       timeout=STEP_TIMEOUT * 1000)
+        self.ctrl("btnSolicitarCita").wait_for(timeout=STEP_TIMEOUT * 1000)
+
+    def _dismiss_error(self):
+        try:
+            self.ctrl("btnAceptar").click(timeout=5000)
+            self.at_home = True
+        except Exception:  # noqa: BLE001 - the next pass reloads instead
+            self.at_home = False
+
     def find_service(self):
         """Walk PasoUno; return the chosen tramite text, or None if the city is not open."""
         s = self.settings
-        self.page.goto(s.booking_url, wait_until="domcontentloaded", timeout=STEP_TIMEOUT * 1000)
-        self.ctrl("btnSolicitarCita").wait_for(timeout=STEP_TIMEOUT * 1000)
+        self._open_home()
         self.ctrl("btnSolicitarCita").click()
         self.click_text("TipoPersona", PERSONA[s.tipo_persona])
         self.click_text("TipoAtencion", ATENCION[s.tipo_atencion])
@@ -136,6 +158,7 @@ class Wizard:
         found = self.wait_any(['[nombre="Servicios"] select', '[nombre="ModalError"]'])
         if "ModalError" in found:
             self.log(f"PasoUno: {self.ctrl('ModalError').inner_text().strip()[:120]}")
+            self._dismiss_error()
             return None
         select, options = self.select_options("Servicios")
         index = choose_service(options, s.city, self.service_hint, strict=True)
@@ -149,7 +172,7 @@ class Wizard:
                  f"{self.service_hint or 'none'!r}) from {s.city} tramites {offered}")
         return self.chosen["servicio"]
 
-    def wait_for_service(self, deadline, retry_seconds=20):
+    def wait_for_service(self, deadline, retry_seconds=5):
         """Retry PasoUno until the target tramite is offered or `deadline` (monotonic) passes.
         A page that does not load is retried too; `self.unresponsive` tells whether the last
         try timed out (as opposed to DIAN answering that the city is not offered)."""

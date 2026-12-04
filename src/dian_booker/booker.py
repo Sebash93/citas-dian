@@ -57,16 +57,19 @@ def launch_chrome(env):
             f"--window-size={WIDTH},{HEIGHT}", "--window-position=0,0", "--app=about:blank"]
     if os.environ.get("BOOKER_HEADLESS") == "1":  # wizard checks only: nobody can solve a captcha
         args.append("--headless=new")
-    proc = subprocess.Popen(args, env={**os.environ, **env},
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        try:
-            urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=2)
-            return proc
-        except OSError:
-            time.sleep(0.3)
-    proc.kill()
+    for attempt in (1, 2):  # a busy runner (packages still installing) can be slow to start
+        proc = subprocess.Popen(args, env={**os.environ, **env},
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=2)
+                return proc
+            except OSError:
+                time.sleep(0.3)
+        proc.kill()
+        proc.wait()
+        log(f"Chrome did not open its debugging port (try {attempt}).")
     raise RuntimeError("Chrome did not open its debugging port")
 
 
